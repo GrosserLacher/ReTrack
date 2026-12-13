@@ -37,7 +37,7 @@ jobs:
             "private": true
           }
           PKG
-          npm install @capacitor/core@6.2.0 @capacitor/cli@6.2.0 @capacitor/android@6.2.0
+          npm install @capacitor/core@6.2.0 @capacitor/cli@6.2.0 @capacitor/android@6.2.0 @capacitor/assets@3.0.5 sharp
 
       - name: Create capacitor.config.json
         run: |
@@ -58,6 +58,95 @@ jobs:
       - name: Initialize Capacitor Android (Non-interactive)
         run: |
           npx cap add android
+
+      - name: Generate Android App Icons & Splash Screens
+        env:
+          UV_THREADPOOL_SIZE: 1
+        run: |
+          mkdir -p assets
+          node << 'SCRIPT'
+          const sharp = require('sharp');
+          const fs = require('fs');
+          const path = require('path');
+
+          async function run() {
+            const srcIcon = fs.existsSync('icon-512.png')
+              ? 'icon-512.png'
+              : path.join('public', 'icon-512.png');
+
+            const bgSvg = Buffer.from(
+              `<svg width="1024" height="1024" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stop-color="#3c37d7"/>
+                    <stop offset="100%" stop-color="#271dac"/>
+                  </linearGradient>
+                </defs>
+                <rect width="1024" height="1024" fill="url(#bg)"/>
+              </svg>`
+            );
+
+            // Adaptive Icon Background (1024x1024 opaque matching gradient)
+            await sharp(bgSvg).png().toFile('assets/icon-background.png');
+
+            // Legacy / Full Icon (1024x1024 opaque, fills transparent rounded corners)
+            const fullIconBuf = await sharp(srcIcon)
+              .resize(1024, 1024, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
+              .png()
+              .toBuffer();
+
+            await sharp(bgSvg)
+              .composite([{ input: fullIconBuf, gravity: 'center' }])
+              .png()
+              .toFile('assets/icon-only.png');
+
+            // Adaptive Icon Foreground (1024x1024 transparent, scaled for Android 66% safe zone)
+            const fgIconBuf = await sharp(srcIcon)
+              .resize(840, 840, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
+              .png()
+              .toBuffer();
+
+            await sharp({
+              create: {
+                width: 1024,
+                height: 1024,
+                channels: 4,
+                background: { r: 0, g: 0, b: 0, alpha: 0 }
+              }
+            })
+              .composite([{ input: fgIconBuf, gravity: 'center' }])
+              .png()
+              .toFile('assets/icon-foreground.png');
+
+            // Splash Screens (2732x2732 dark slate background matching app theme)
+            const splashIconBuf = await sharp(srcIcon)
+              .resize(512, 512, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
+              .png()
+              .toBuffer();
+
+            for (const target of ['assets/splash.png', 'assets/splash-dark.png']) {
+              await sharp({
+                create: {
+                  width: 2732,
+                  height: 2732,
+                  channels: 4,
+                  background: { r: 15, g: 23, b: 42, alpha: 1 }
+                }
+              })
+                .composite([{ input: splashIconBuf, gravity: 'center' }])
+                .png()
+                .toFile(target);
+            }
+          }
+
+          run().catch((err) => {
+            console.error(err);
+            process.exit(1);
+          });
+          SCRIPT
+          npx capacitor-assets generate --android
+          test -f android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png
+          test -f android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
           npx cap sync android
 
       - name: Inject Camera Permission into AndroidManifest.xml

@@ -329,8 +329,10 @@ function smartExtractArticle(rawText) {
 
 function detectAndCropQrFromImage(file) {
     return new Promise((resolve) => {
+        const imgUrl = URL.createObjectURL(file);
         const img = new Image();
         img.onload = () => {
+            URL.revokeObjectURL(imgUrl);
             const canvas = document.createElement('canvas'); const ctx = canvas.getContext('2d');
             canvas.width = img.width; canvas.height = img.height; ctx.drawImage(img, 0, 0);
             const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
@@ -344,8 +346,10 @@ function detectAndCropQrFromImage(file) {
                     code = jsQR(smData.data, smData.width, smData.height, { inversionAttempts: 'attemptBoth' });
                     if (code && code.location) {
                         const inv = 1 / scale;
-                        code.location.topLeftCorner.x *= inv; code.location.topLeftCorner.y *= inv;
-                        code.location.bottomRightCorner.x *= inv; code.location.bottomRightCorner.y *= inv;
+                        for (const corner of [code.location.topLeftCorner, code.location.topRightCorner, code.location.bottomLeftCorner, code.location.bottomRightCorner]) {
+                            corner.x *= inv;
+                            corner.y *= inv;
+                        }
                     }
                 }
                 if (code && code.location) {
@@ -366,7 +370,7 @@ function detectAndCropQrFromImage(file) {
             }
             resolve(null);
         };
-        img.onerror = () => resolve(null); img.src = URL.createObjectURL(file);
+        img.onerror = () => { URL.revokeObjectURL(imgUrl); resolve(null); }; img.src = imgUrl;
     });
 }
 
@@ -380,6 +384,7 @@ function updateDedicatedQrPreview(croppedUrl, qrText, fallbackUrl) {
 }
 
 async function handleImageFile(file) {
+    if (fullScreenshotUrl) { URL.revokeObjectURL(fullScreenshotUrl); fullScreenshotUrl = null; }
     originalUploadFile = file; selectedQrFile = null; fullScreenshotUrl = URL.createObjectURL(file);
     document.getElementById('returnForm').classList.remove('hidden'); document.getElementById('previewFullImgBtn').classList.remove('hidden');
     const scanBadge = document.getElementById('scanStatusBadge'); const ocrBadge = document.getElementById('ocrStatusBadge');
@@ -417,15 +422,25 @@ async function handleImageFile(file) {
         const chipsContainer = document.getElementById('ocrChips');
         if (lines.length > 0) {
             document.getElementById('ocrSuggestionsBox').classList.remove('hidden');
-            chipsContainer.innerHTML = lines.slice(0, 8).map(line => '<button type="button" onclick="setItemName(\'' + escapeHtml(line).replace(/'/g, "\\'") + '\')" class="bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium px-3 py-1 rounded-xl text-xs transition truncate max-w-full">' + escapeHtml(line) + '</button>').join('');
+            chipsContainer.innerHTML = '';
+            lines.slice(0, 8).forEach(line => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium px-3 py-1 rounded-xl text-xs transition truncate max-w-full';
+                btn.textContent = line;
+                btn.addEventListener('click', () => setItemName(line));
+                chipsContainer.appendChild(btn);
+            });
             ocrBadge.textContent = t('itemDetected'); ocrBadge.className = 'bg-emerald-950 text-emerald-300 border border-emerald-800/60 rounded-md px-2 py-0.5 text-xs';
         } else { ocrBadge.textContent = t('noTextDetected'); }
     } catch (e) { ocrBadge.textContent = t('ocrSkipped'); }
 }
 
 function resetForm() {
+    if (fullScreenshotUrl) URL.revokeObjectURL(fullScreenshotUrl);
     selectedQrFile = null; originalUploadFile = null; fullScreenshotUrl = null; currentCroppedQrDataUrl = null;
     document.getElementById('qrInputFile').value = ''; document.getElementById('qrData').value = ''; document.getElementById('itemName').value = ''; document.getElementById('platform').value = '';
+    const privEl = document.getElementById('isPrivate'); if (privEl) privEl.checked = false;
     document.getElementById('ocrSuggestionsBox').classList.add('hidden'); document.getElementById('returnForm').classList.add('hidden');
 }
 
@@ -564,19 +579,24 @@ function previewReceiptBtn(id) { if (document.getElementById('receipt-input-' + 
 async function uploadReceiptWithOcr(id) {
     const input = document.getElementById('receipt-input-' + id); const btn = document.getElementById('receipt-btn-' + id);
     if (!input.files[0]) return; btn.disabled = true; btn.textContent = t('checkingReceiptOcr');
-    let dt = ''; try { const res = await Tesseract.recognize(input.files[0], 'deu+eng'); dt = extractTrackingNumberFromText(res.data.text || ''); } catch (e) {}
-    
-    if (!IS_LOCAL_MODE) {
-        const fd = new FormData(); fd.append('receipt', input.files[0]); if (dt) fd.append('qr_data', dt);
-        await fetch(getApiUrl(`/api/returns/${id}/receipt`), { method: 'POST', headers: getAuthHeaders(), body: fd });
-    } else {
-        const recDataUrl = await fileToDataUrl(input.files[0]); const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' '); const db = await openLocalDb();
-        await new Promise((resolve) => {
-            const tx = db.transaction('returns', 'readwrite'); const store = tx.objectStore('returns'); const g = store.get(Number(id));
-            g.onsuccess = () => { if (g.result) { g.result.receipt_path = recDataUrl; if (dt) g.result.qr_data = dt; g.result.status = 'completed'; g.result.completed_at = nowStr; store.put(g.result); } resolve(); };
-        });
+    try {
+        let dt = ''; try { const res = await Tesseract.recognize(input.files[0], 'deu+eng'); dt = extractTrackingNumberFromText(res.data.text || ''); } catch (e) {}
+        
+        if (!IS_LOCAL_MODE) {
+            const fd = new FormData(); fd.append('receipt', input.files[0]); if (dt) fd.append('qr_data', dt);
+            const res = await fetch(getApiUrl(`/api/returns/${id}/receipt`), { method: 'POST', headers: getAuthHeaders(), body: fd });
+            if (!res.ok) throw new Error('Upload failed');
+        } else {
+            const recDataUrl = await fileToDataUrl(input.files[0]); const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' '); const db = await openLocalDb();
+            await new Promise((resolve) => {
+                const tx = db.transaction('returns', 'readwrite'); const store = tx.objectStore('returns'); const g = store.get(Number(id));
+                g.onsuccess = () => { if (g.result) { g.result.receipt_path = recDataUrl; if (dt) g.result.qr_data = dt; g.result.status = 'completed'; g.result.completed_at = nowStr; store.put(g.result); } resolve(); };
+            });
+        }
+        loadReturns();
+    } catch (e) {
+        btn.disabled = false; btn.textContent = t('saveReceiptBtn');
     }
-    loadReturns();
 }
 
 function openBatchModal(startIndex = 0) {
@@ -649,7 +669,13 @@ async function apiRunCleanup(days, mode, dryRun) {
         return { count: 0 };
     } else {
         const cutoffMs = Date.now() - (parseInt(days, 10) || 90) * 86400000; const all = await apiGetReturns();
-        const expired = all.filter(r => { if (r.status !== 'completed') return false; const dt = Date.parse((r.completed_at || r.created_at || '').replace(' ', 'T')); return !isNaN(dt) && dt <= cutoffMs; });
+        const expired = all.filter(r => {
+            if (r.status !== 'completed') return false;
+            const dt = Date.parse((r.completed_at || r.created_at || '').replace(' ', 'T'));
+            if (isNaN(dt) || dt > cutoffMs) return false;
+            if (mode !== 'delete_all' && !r.qr_image_path && !r.original_image_path && !r.receipt_path) return false;
+            return true;
+        });
         if (dryRun || expired.length === 0) return { count: expired.length };
         const db = await openLocalDb();
         return new Promise((resolve) => {
@@ -670,17 +696,44 @@ async function runManualCleanup() {
 
 async function sendTestWebhook() {
     const url = document.getElementById('setWebhookUrl').value.trim(); if (!url) return alert(t('alertEnterWebhook'));
-    try { await fetch(url, { method: 'POST', headers: { 'Title': 'ReTrack Test' }, body: 'ReTrack webhook test notification successful.' }); alert(t('alertTestSent')); } catch (e) { alert(t('alertTestFailed') + ': ' + e.message); }
+    try {
+        if (!IS_LOCAL_MODE) {
+            const res = await fetch(getApiUrl('/api/webhook/test'), {
+                method: 'POST',
+                headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+                body: JSON.stringify({ url })
+            });
+            const out = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(out.error || ('HTTP ' + res.status));
+        } else {
+            const res = await fetch(url, { method: 'POST', headers: { 'Title': 'ReTrack Test' }, body: 'ReTrack webhook test notification successful.' });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+        }
+        alert(t('alertTestSent'));
+    } catch (e) { alert(t('alertTestFailed') + ': ' + e.message); }
 }
 
 document.addEventListener('click', async (e) => {
     const link = e.target.closest('a[href="/api/backup/export"]');
-    if (!link || IS_LOCAL_MODE) return;
+    if (!link) return;
     e.preventDefault();
-    const settings = await apiGetSettings(); const returns = await apiGetReturns();
-    const payload = { app: 'ReTrack', version: 3, exported_at: new Date().toISOString(), settings, returns };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `retrack-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click();
+    try {
+        let blob;
+        if (!IS_LOCAL_MODE) {
+            const res = await fetch(getApiUrl('/api/backup/export'), { headers: getAuthHeaders() });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            blob = await res.blob();
+        } else {
+            const settings = await apiGetSettings(); const returns = await apiGetReturns();
+            const payload = { app: 'ReTrack', version: 3, exported_at: new Date().toISOString(), settings, returns };
+            blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        }
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a'); a.href = blobUrl; a.download = `retrack-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click();
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
+    } catch (err) {
+        alert('Backup-Export fehlgeschlagen: ' + err.message);
+    }
 });
 
 function restoreBackupFile(event) {
@@ -690,6 +743,7 @@ function restoreBackupFile(event) {
     reader.onload = async (e) => {
         try {
             const json = JSON.parse(e.target.result);
+            if (!json || typeof json !== 'object' || !Array.isArray(json.returns)) throw new Error('Invalid format');
             if (!IS_LOCAL_MODE) {
                 const res = await fetch(getApiUrl('/api/backup/restore'), { method: 'POST', headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify(json) });
                 const out = await res.json(); if (res.ok) { alert(t('alertRestoreSuccess', { count: out.count })); loadReturns(); loadSettings(); } else { alert(out.error || t('alertInvalidBackup')); }
@@ -702,8 +756,42 @@ function restoreBackupFile(event) {
                 tx.oncomplete = () => { alert(t('alertRestoreSuccess', { count: (json.returns || []).length })); loadReturns(); loadSettings(); };
             }
         } catch (err) { alert(t('alertInvalidBackup')); }
+        finally { event.target.value = ''; }
     };
     reader.readAsText(file);
+}
+
+async function checkSharedTarget() {
+    if (!('caches' in window)) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('shared') !== '1') return;
+    try {
+        const cache = await caches.open('retrack-share-v1');
+        const imgRes = await cache.match('/shared-image');
+        const txtRes = await cache.match('/shared-text');
+        if (txtRes) {
+            const sharedText = (await txtRes.text()).trim();
+            await cache.delete('/shared-text');
+            if (sharedText) {
+                const guessedPlatform = detectPlatformFromText(sharedText);
+                if (guessedPlatform) setPlatform(guessedPlatform);
+                const guessedTracking = extractTrackingNumberFromText(sharedText);
+                if (guessedTracking) document.getElementById('qrData').value = guessedTracking;
+            }
+        }
+        if (imgRes) {
+            const blob = await imgRes.blob();
+            await cache.delete('/shared-image');
+            const ext = (blob.type || 'image/png').split('/')[1] || 'png';
+            const file = new File([blob], `shared-return.${ext}`, { type: blob.type || 'image/png' });
+            await handleImageFile(file);
+        }
+    } catch (e) {}
+    finally {
+        params.delete('shared');
+        const cleanUrl = window.location.pathname + (params.toString() ? '?' + params.toString() : '');
+        window.history.replaceState({}, document.title, cleanUrl);
+    }
 }
 
 function escapeHtml(s) { return String(s || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
@@ -721,6 +809,7 @@ function escapeHtml(s) { return String(s || '').replace(/[&<>"']/g, m => ({'&':'
             const res = await fetch('/api/ping');
             if (res.ok) {
                 SERVER_URL = window.location.origin;
+                IS_LOCAL_MODE = false;
                 localStorage.setItem('retrack_server_url', SERVER_URL);
                 if (urlInput) urlInput.value = SERVER_URL;
             }
@@ -728,7 +817,8 @@ function escapeHtml(s) { return String(s || '').replace(/[&<>"']/g, m => ({'&':'
     }
 
     await loadReturns();
-    if (SERVER_URL) {
+    await checkSharedTarget();
+    if (!IS_LOCAL_MODE) {
         const s = await apiGetSettings();
         if (s.cleanup_enabled === 'true') await apiRunCleanup(s.cleanup_days, s.cleanup_mode, false);
     }

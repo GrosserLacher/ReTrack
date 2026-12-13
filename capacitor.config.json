@@ -2,7 +2,7 @@
   "appId": "de.grosserlacher.retrack",
   "appName": "ReTrack",
   "webDir": "public",
-  "bundledWebRuntime": false
+  "bundledWebRuntime": false,
   "plugins": {
     "CapacitorHttp": {
       "enabled": true
