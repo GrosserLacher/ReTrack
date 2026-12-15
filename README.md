@@ -1,78 +1,120 @@
-# ReTrack 📦🔍
-
-ReTrack is a lightweight, self-hosted Progressive Web App (PWA) and standalone Android application for managing and tracking your online returns (e.g., Amazon, DHL, Hermes, DPD, GLS, UPS, Zalando, Otto, eBay, and more).
-
-Featuring an integrated QR code scanner (camera or screenshot upload), intelligent client-side OCR for item names, platforms, and tracking numbers, drop-off receipt uploads as proof of return, and a dedicated full-screen Parcel Shop swipe mode. Built with a clean Dark Mode UI and full **German / English** language support.
-
-## ✨ Features
-
-- **Bilingual Interface (DE / EN):** Instant language toggle in the top right corner (persisted locally).
-- **Dual-Mode Architecture (Docker Server & Standalone APK):** Runs either on your homelab server (Node.js + SQLite) or 100% locally offline on your Android device via IndexedDB.
-- **PWA & Web-Share-Target:** Installable as a native app. Share return QR code screenshots directly from your shopping app via the Android share menu to ReTrack.
-- **Smart QR Code Isolation:** Automatically detects QR codes on uploaded screenshots (via `jsQR`), crops them cleanly with a quiet zone, and keeps the full original screenshot as a toggleable fallback.
-- **QR Code & Label Capture:** Scan live via your smartphone/webcam or upload images/screenshots directly (including `Ctrl + V` clipboard paste support on desktop).
-- **Intelligent OCR (Text Recognition):** Analyzes uploaded screenshots locally in the browser (via `Tesseract.js`), filters out noise, and automatically suggests item descriptions and platforms.
-- **1-Click Text Chips:** Displays all detected text lines from the return label as clickable chips—no manual typing required.
-- **Receipt OCR & Shipment Tracking:** Photograph or upload your drop-off receipt. ReTrack automatically extracts the tracking number (e.g., `JJD...`, `0034...`, `1Z...`), generates direct tracking links (DHL, Hermes, DPD, GLS, UPS), and marks the return as *Completed*.
-- **Parcel Shop Mode (Batch-Swipe Lightbox):** Displays all pending return codes in high contrast on a white background. Swipe left/right through multiple packages, toggle the original screenshot at any time, and keep your screen awake automatically via the *Screen Wake Lock API*.
-- **Geräte-Profil (No Login-Stress):** Simple device profile assignment via `X-Device-User` header. Set your name once in the settings, and all returns are automatically associated without passwords or expiring sessions.
-- **Deadline Reminders (Webhooks):** Optional background check that sends push notifications via **ntfy**, **Gotify**, or **Discord** when pending returns remain open for too long.
-- **Auto-Cleanup (Storage Hygiene):** Optional automatic cleanup of image files or entire records for completed returns after a configurable retention period (30, 60, 90, 180, or 365 days).
-- **1-Click Backup & Restore:** Export and import the complete database including all images and receipts as a single JSON archive directly from the settings tab.
-
-## 📁 Project Structure
-
-```text
-ReTrack/
-├── .github/workflows/
-│   └── build-release.yml # Automated GitHub Action for Android APK builds
-├── capacitor.config.json # Capacitor configuration for standalone Android APK
-├── docker-compose.yml    # Docker Compose configuration with volume mounts
-├── Dockerfile            # Node.js container build instructions
-├── server.js             # Express.js & SQLite backend (Upload, Backup & Webhook API)
-├── package.json          # Node.js & Capacitor dependencies
-├── .gitignore            # Excludes database and personal uploads from Git
-├── README.md             # Project documentation
-├── public/               # Static frontend files (Live-Mount & Capacitor webDir)
-│   ├── index.html        # User interface (Tailwind CSS Dark Mode, DE/EN)
-│   ├── app.js            # Dual-mode logic, i18n, QR isolation, scanner & OCR
-│   ├── manifest.json     # Web App Manifest (including Web-Share-Target)
-│   ├── sw.js             # Service Worker (including Share-Target interceptor)
-│   ├── icon-192.png      # App icon & favicon (192x192 px)
-│   └── icon-512.png      # High-res app icon (512x512 px)
-├── data/                 # Persistent SQLite database (returns.db)
-└── uploads/              # Persistent storage for QR codes, screenshots & receipts
-```
-
-## 📱 Option A: Android Standalone APK (No Server Required)
-
-Don't have a home server? You can use ReTrack as a **100% local standalone Android app**. All data and images are stored directly on your device using IndexedDB.
-
-1. Go to the [Releases](https://github.com/grosserlacher/ReTrack/releases) page of this repository.
-2. Download the latest `ReTrack-Light-Standalone.apk` to your Android smartphone and install it.
-3. Every push or tag (`v*`) to this repository automatically builds a fresh APK via **GitHub Actions**.
+<div align="center">
+  <img src="public/icon-192.png" alt="ReTrack Logo" width="80" height="80" />
+  <h1>ReTrack</h1>
+  <p><strong>Self-hosted &amp; local-first return QR code, barcode, and drop-off receipt tracker.</strong></p>
+  <p>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2563eb.svg" alt="MIT License" /></a>
+    <img src="https://img.shields.io/badge/backend-Node.js%20%2B%20SQLite-10b981.svg" alt="Node.js + SQLite" />
+    <img src="https://img.shields.io/badge/clients-PWA%20%2B%20Android%20(Capacitor)-6366f1.svg" alt="PWA + Android" />
+    <img src="https://img.shields.io/badge/languages-English%20%7C%20Deutsch-64748b.svg" alt="English and German" />
+  </p>
+</div>
 
 ---
 
-## 🚀 Option B: Self-Hosted Installation (Docker)
+**ReTrack** keeps all your online return labels, QR codes, drop-off receipts, and shipment tracking links in one place (Amazon, DHL, Hermes, DPD, GLS, UPS, Zalando, Otto, eBay, and more) — with zero cloud lock-in.
 
-### Prerequisites
-- A server or local system with **Docker** and **Docker Compose** installed.
+Run it as a lightweight **self-hosted Docker web app / PWA**, or install the **Android app** (Capacitor) either connected to your server or **100% locally offline on-device** using IndexedDB.
 
-### Method 1: Use the Pre-Built `latest` Image (Recommended)
+<div align="center">
+  <img src="docs/screenshots/dashboard-pending.png" alt="ReTrack Pending Returns Dashboard" width="760" />
+  <br />
+  <sub><em>Pending returns dashboard: quick screenshot/camera capture, shared and private return cards, isolated QR codes, direct tracking links, and one-tap Parcel Shop Mode.</em></sub>
+</div>
 
-You don't need to clone the repository or build the image yourself. Simply create a directory, add a `docker-compose.yml`, and start the container:
+---
 
-```bash
-mkdir retrack && cd retrack
-nano docker-compose.yml
-```
+## Screenshots
 
-Paste the following configuration into `docker-compose.yml`:
+<details>
+<summary><strong>Show more screenshots</strong> (QR Isolation &amp; OCR, Parcel Shop Mode, Completed Receipts &amp; Settings)</summary>
+
+### Mobile Workflow: Capture, Parcel Shop Mode & Receipts
+
+<div align="center">
+  <table>
+    <tr>
+      <td align="center" width="33%">
+        <img src="docs/screenshots/capture-ocr.png" alt="Smart QR Isolation and OCR Capture" width="260" /><br />
+        <sub><strong>Smart QR Isolation &amp; 1-Click OCR</strong><br />Automatically crops QR codes from screenshots, detects text lines as tappable chips, and fills item &amp; carrier fields.</sub>
+      </td>
+      <td align="center" width="33%">
+        <img src="docs/screenshots/parcel-shop-mode.png" alt="Parcel Shop Mode Lightbox" width="260" /><br />
+        <sub><strong>Parcel Shop Mode (Batch Swipe)</strong><br />High-contrast full-screen QR codes with swipe navigation across open packages, original-screenshot toggle, and Screen Wake Lock.</sub>
+      </td>
+      <td align="center" width="33%">
+        <img src="docs/screenshots/completed-receipts.png" alt="Completed Returns and Drop-Off Receipts" width="260" /><br />
+        <sub><strong>Receipts &amp; Shipment Tracking</strong><br />Archive drop-off receipts with automatic tracking-number OCR and direct carrier tracking links.</sub>
+      </td>
+    </tr>
+  </table>
+</div>
+
+### Automation, Reminders & Backups
+
+<div align="center">
+  <img src="docs/screenshots/settings.png" alt="ReTrack Settings: Auto-Cleanup, Webhooks and Backup" width="740" />
+  <br />
+  <sub><em>Configurable storage hygiene (auto-cleanup), deadline reminder webhooks (ntfy, Gotify, Discord), and 1-click JSON backup &amp; restore.</em></sub>
+</div>
+
+</details>
+
+---
+
+## Key Features
+
+### Capture, QR Isolation & Client-Side OCR
+- **Smart QR Code Isolation:** Automatically locates QR codes inside uploaded screenshots (`jsQR`), crops them cleanly with a quiet zone, and keeps the full original screenshot as a toggleable fallback.
+- **Multiple Input Methods:** Scan QR or 1D barcodes live via camera (`html5-qrcode`), upload screenshots/labels, paste directly from the clipboard (`Ctrl + V` on desktop), or share screenshots straight from shopping apps via the **Android Web-Share-Target** menu.
+- **Client-Side Text Recognition:** Runs OCR locally in the browser (`Tesseract.js`) to suggest item names and carriers without sending images to external APIs.
+- **1-Click Text Chips:** Displays detected lines from the return label as tappable chips so you rarely need to type manually.
+
+### Parcel Shop Mode & Proof of Return
+- **Batch-Swipe Lightbox:** Opens all pending returns in high contrast on a crisp white card so parcel shop clerks can scan codes effortlessly. Swipe left/right across packages, toggle the original screenshot anytime, and keep your display awake automatically via the *Screen Wake Lock API*.
+- **Receipt OCR & Direct Tracking:** Photograph or upload your printed drop-off receipt. ReTrack extracts carrier tracking numbers (e.g. `JJD...`, `0034...`, `1Z...`, `H...`), unlocks direct **Track Shipment** links (DHL, Hermes, DPD, GLS, UPS), and moves the return to *Completed*.
+
+### Dual-Mode Architecture & Household Sharing
+- **Server or 100% Local Offline Mode:** Connect to your self-hosted Express + SQLite backend, or leave the server URL blank to store all returns and images locally on-device in IndexedDB.
+- **Lightweight Device Profiles & Privacy:** Assign a profile name once in *Settings* (sent via `X-Device-User` — no login friction or expiring sessions). Returns can be shared across a household or marked **Private** so they are visible only on your profile.
+- **Bilingual Dark UI (EN / DE):** Clean dark-mode interface with instant **English / German** language switching in the top bar.
+
+### Automation, Reminders & Data Portability
+- **Deadline Reminders (Webhooks):** Built-in background scheduler sends push notifications via **ntfy**, **Gotify**, or **Discord** when pending returns stay open longer than your configured threshold.
+- **Storage Hygiene (Auto-Cleanup):** Automatically remove old image files or entire records for completed returns after 30, 60, 90, 180, or 365 days (with dry-run preview and manual trigger).
+- **1-Click Backup & Restore:** Export and restore the entire database—including all QR codes, screenshots, and receipts—as a single portable JSON archive.
+
+---
+
+## Android App
+
+<p>
+  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22de.grosserlacher.retrack%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Fgrosserlacher%2Fretrack%22%2C%22author%22%3A%22grosserlacher%22%2C%22name%22%3A%22ReTrack%22%7D">
+    <img src="https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png" alt="Get it on Obtainium" height="64" />
+  </a>
+  <!-- Uncomment once published on F-Droid:
+  <a href="https://f-droid.org/packages/de.grosserlacher.retrack/">
+    <img src="https://f-droid.org/badge/get-it-on.png" alt="Get it on F-Droid" height="64" />
+  </a>
+  -->
+</p>
+
+Don't want to run a server—or want a native wrapper connected to your homelab? ReTrack ships as a standalone Android APK built with **Capacitor**:
+
+- **Application ID:** `de.grosserlacher.retrack`
+- **Two Modes:** Works **100% locally offline** out of the box (IndexedDB), or connects to your self-hosted ReTrack server via *Settings → Server URL*.
+- **Homelab Friendly:** Trusts user-installed CA certificates (`network_security_config.xml`) for self-signed HTTPS setups and includes camera permission for live barcode scanning.
+- **Direct Download:** Grab the latest `ReTrack-Light-Standalone.apk` from [GitHub Releases](https://github.com/grosserlacher/retrack/releases) (automatically built by `.github/workflows/build-apk.yml` on every push and `v*` tag).
+
+---
+
+## Quick Start (Self-Hosted)
+
+### Option 1: Prebuilt Docker Image (Recommended)
+
+Create a `docker-compose.yml` file:
 
 ```yaml
-version: '3.8'
-
 services:
   return-tracker:
     image: ghcr.io/grosserlacher/retrack:latest
@@ -91,83 +133,111 @@ Start the container:
 docker compose up -d
 ```
 
-To update to the latest version later on:
+Open `http://<your-server-ip>:3000` in your browser.
+
+To update later:
 
 ```bash
 docker compose pull && docker compose up -d
 ```
 
-### Method 2: Clone Repository & Build Locally (Developers / Live-Mount)
-
-If you want to modify the source code or customize the frontend in `public/`:
+### Option 2: Build from Source (Live-Mount Development)
 
 ```bash
-git clone https://github.com/grosserlacher/ReTrack.git
-cd ReTrack
+git clone https://github.com/grosserlacher/retrack.git
+cd retrack
 docker compose up -d --build
 ```
 
-The included `docker-compose.yml` mounts `data/`, `uploads/`, and `public/` as live volumes:
+The included [docker-compose.yml](docker-compose.yml) exposes port **`3456:3000`** and mounts `./public` live into the container so frontend changes in `public/` take effect immediately on browser refresh.
 
-```yaml
-version: '3.8'
+### Option 3: Run Locally with Node.js
 
-services:
-  return-tracker:
-    build: .
-    container_name: retrack
-    ports:
-      - "3000:3000"
-    volumes:
-      - ./data:/app/data
-      - ./uploads:/app/uploads
-      - ./public:/app/public
-    restart: unless-stopped
+Requires **Node.js 20+**:
+
+```bash
+npm install
+npm start
 ```
 
-**Advantage:** Changes made to files in `public/` (`index.html`, `app.js`, or icons) take effect immediately upon refreshing your browser without rebuilding the Docker image.
+Set the optional `PORT` environment variable (defaults to `3000`).
 
-The web application is immediately available at:
-👉 `http://<Your-Server-IP>:3000`
+---
 
-## 🔄 Usage & Workflow
+## Usage & Workflow
 
 1. **Initial Setup (Settings Tab):**
-   - If using the Docker server, enter your server URL (e.g., `https://retrack.dolch.me`) and click **Connect**.
-   - Enter your name under **Device Profile** (e.g., `Alexander`) and click **Save**.
+   - Enter your name under **Device Profile** (e.g. `Alex`) and click **Save**.
+   - If using a self-hosted server from the Android app, enter your server URL (e.g. `https://retrack.example.com`) and click **Connect** — or leave it empty for local offline mode.
 2. **Capture a Return:**
-   - **Direct Share (Android Web-Share-Target):** Take a screenshot of the return QR code in your shopping app (e.g., Amazon), tap *Share* in the Android screenshot preview, and select **ReTrack**.
-   - **On Desktop:** Take a screenshot (`Win + Shift + S`) containing both the QR code and item title, open ReTrack, and press `Ctrl + V` (or select the file manually).
-   - **Via Camera:** Use the built-in camera scanner to scan a physical or digital code.
+   - **Android Share Menu:** Take a screenshot of the return QR code in your shopping app, tap *Share*, and choose **ReTrack**.
+   - **Desktop Clipboard:** Take a screenshot containing the QR code and item title, open ReTrack, and press `Ctrl + V` (or select a file).
+   - **Live Camera:** Tap **Start Camera Scanner** to scan a physical label or another screen.
 3. **Verify & Save:**
-   - ReTrack automatically isolates the QR code and uses OCR to fill in the platform and item description (or lets you pick from clickable text chips). Click **Save Return**.
+   - ReTrack isolates the QR code and extracts the item name, carrier, and tracking code (with clickable OCR text chips). Toggle **Keep return private** if desired and click **Save Return**.
 4. **At the Parcel Shop:**
-   - Open the app (*Pending* tab) and tap **Parcel Shop Mode** (or *Maximize* on an individual item).
-   - Swipe left/right through all open packages and let the clerk scan the codes directly from your screen. You can toggle the full original screenshot at any time.
-5. **Save Drop-Off Receipt & Track:**
-   - Under *Drop-Off Receipt* on the return card, take a photo of your printed receipt and tap **Save Receipt (incl. Tracking OCR)**.
-   - The tracking number is automatically extracted, the **Track Shipment** button is unlocked, and the return moves to the *Completed* tab.
+   - Tap **Parcel Shop Mode** (top bar or card header) to cycle through all pending return codes in full-screen high contrast.
+5. **Attach Drop-Off Receipt & Track:**
+   - Under *Drop-Off Receipt* on the return card, snap a photo of your receipt and tap **Save Receipt (incl. Tracking OCR)**. ReTrack extracts the tracking number, unlocks **Track Shipment**, and moves the entry to *Completed*.
 
-## 🔒 Notes on HTTPS, Camera & PWA Installation
+---
 
-Modern browsers (Chrome, Safari, Firefox, Edge) require a secure **HTTPS connection** (or `http://localhost`) for security reasons to enable:
-1. The Service Worker for PWA installation and **Web-Share-Target**.
-2. Camera access (`getUserMedia`) in the browser.
-3. The `Screen Wake Lock API` (keeping the display awake in Parcel Shop Mode).
+## Operations: Backup, HTTPS & PWA Notes
 
-**Recommended Homelab Setup:**
-Run ReTrack behind a reverse proxy with an SSL certificate (e.g., Nginx Proxy Manager, Traefik, or Caddy) and/or access it securely on the go via your own VPN (e.g., Headscale / Tailscale or WireGuard).
+### Persistent Data & Backup
+- `data/returns.db` — SQLite database containing all returns and settings
+- `uploads/` — Stored QR crops, original screenshots, and drop-off receipts
 
-## 🛠️ Tech Stack
+Use *Settings → Data Backup → Download Backup* for a 1-click JSON archive containing both database records and base64-encoded images (compatible between Server Mode and Android Local Mode).
 
-- **Backend:** Node.js, Express.js, Multer (multipart file uploads), SQLite3
-- **Frontend & Mobile:** HTML5, Tailwind CSS (CDN), Vanilla JavaScript, IndexedDB (offline storage), Capacitor (Android APK)
-- **Libraries:**
-  - `jsQR` (Precise QR code localization & canvas cropping)
-  - `html5-qrcode` (Live camera & file scanner)
-  - `tesseract.js` (Client-side OCR for item names & drop-off receipts)
-  - `qrcode.js` (Fallback QR code generator)
+### HTTPS, Camera & PWA Installation
+Modern browsers require **HTTPS** (or `http://localhost`) for:
+1. Service Worker registration, PWA installation, and **Web-Share-Target**
+2. Camera access (`getUserMedia`)
+3. **Screen Wake Lock API** in Parcel Shop Mode
 
-## 📄 License
+For homelab deployments, place ReTrack behind a TLS reverse proxy (Caddy, Nginx Proxy Manager, or Traefik) and/or access it over a private VPN (WireGuard / Tailscale).
 
-This project is licensed under the **MIT License** – free for personal and commercial use as well as modification.
+---
+
+## Tech Stack, API & Project Structure
+
+| Layer | Technologies |
+|---|---|
+| **Backend** | Node.js 20, Express.js, Multer, SQLite3 |
+| **Frontend & Mobile** | HTML5, Tailwind CSS, Vanilla JavaScript, IndexedDB, Capacitor 6 (Android) |
+| **Client-Side Libraries** | `jsQR` (QR isolation), `html5-qrcode` (camera scanner), `tesseract.js` (OCR), `qrcode.js` (fallback generator) |
+
+Core REST endpoints exposed by `server.js`:
+- `GET /api/ping` — Connectivity check
+- `GET / POST /api/returns`, `PUT /api/returns/:id/status`, `PUT /api/returns/:id/privacy`, `POST /api/returns/:id/receipt`, `DELETE /api/returns/:id`
+- `GET / PUT /api/settings`, `POST /api/cleanup/preview`, `POST /api/cleanup/run`, `POST /api/webhook/test`
+- `GET /api/backup/export`, `POST /api/backup/restore`
+
+```text
+ReTrack/
+├── .github/workflows/
+│   ├── build-apk.yml       # Automated Capacitor Android APK build & GitHub Release
+│   └── docker-publish.yml  # Automated Docker image build & push to GHCR
+├── public/                 # Static PWA frontend & Capacitor webDir
+│   ├── index.html          # Dark-mode UI (Tailwind CSS, DE/EN)
+│   ├── app.js              # Dual-mode storage, i18n, QR isolation, scanner & OCR
+│   ├── manifest.json       # Web App Manifest (including Web-Share-Target)
+│   ├── sw.js               # Service Worker & Share-Target interceptor
+│   ├── icon-192.png        # App icon (192x192)
+│   └── icon-512.png        # High-res app icon (512x512)
+├── docs/screenshots/       # English README screenshots
+├── server.js               # Express & SQLite backend (uploads, cleanup, webhooks, backup)
+├── capacitor.config.json   # Capacitor Android configuration
+├── Dockerfile
+├── docker-compose.yml
+└── package.json
+```
+
+---
+
+## Contributing & License
+
+Contributions, bug reports, and pull requests are welcome via [GitHub Issues](https://github.com/grosserlacher/retrack/issues).
+
+This project is licensed under the [MIT License](LICENSE).
