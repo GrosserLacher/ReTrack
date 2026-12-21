@@ -1,4 +1,4 @@
-if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+if ('serviceWorker' in navigator && !window.Capacitor && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
 
@@ -761,31 +761,120 @@ function restoreBackupFile(event) {
     reader.readAsText(file);
 }
 
+function base64ToBlob(base64, mimeType) {
+    const bin = atob(base64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const safeMime = (mimeType && mimeType.toLowerCase().startsWith('image/')) ? mimeType : 'image/png';
+    return new Blob([bytes], { type: safeMime });
+}
+
+async function applySharedPayload({ text = '', imageBlob = null, mimeType = '' }) {
+    const cleanText = String(text || '').trim();
+    const hasImage = Boolean(imageBlob && imageBlob.size > 0);
+    if (!cleanText && !hasImage) return;
+
+    if (currentFilter === 'settings') setFilter('pending');
+    resetForm();
+
+    if (cleanText) {
+        const guessedPlatform = detectPlatformFromText(cleanText);
+        if (guessedPlatform) setPlatform(guessedPlatform);
+        const guessedTracking = extractTrackingNumberFromText(cleanText);
+        const urlMatch = cleanText.match(/https?:\/\/\S+/i);
+        const qrCandidate = guessedTracking || (urlMatch ? urlMatch[0] : '');
+        if (qrCandidate) document.getElementById('qrData').value = qrCandidate;
+        const guessedItem = smartExtractArticle(cleanText);
+        if (guessedItem) setItemName(guessedItem);
+    }
+
+    if (hasImage) {
+        const rawMime = mimeType || imageBlob.type || 'image/png';
+        const safeMime = rawMime.toLowerCase().startsWith('image/') ? rawMime : 'image/png';
+        const ext = (safeMime.split('/')[1] || 'png').replace(/[^a-z0-9]/gi, '') || 'png';
+        const file = new File([imageBlob], `shared-return.${ext}`, { type: safeMime });
+        await handleImageFile(file);
+    } else {
+        document.getElementById('returnForm').classList.remove('hidden');
+        document.getElementById('previewFullImgBtn').classList.add('hidden');
+        const qrVal = document.getElementById('qrData').value.trim();
+        updateDedicatedQrPreview(null, qrVal || null, null);
+        const scanBadge = document.getElementById('scanStatusBadge');
+        const ocrBadge = document.getElementById('ocrStatusBadge');
+        scanBadge.textContent = qrVal ? t('codeDetected') : t('noCodeDetected');
+        scanBadge.className = qrVal
+            ? 'bg-emerald-950 text-emerald-300 border border-emerald-800/60 rounded-md px-2 py-0.5 text-xs'
+            : 'bg-blue-950 text-blue-300 border border-blue-800/60 rounded-md px-2 py-0.5 text-xs';
+        ocrBadge.textContent = document.getElementById('itemName').value ? t('itemDetected') : t('ocrSkipped');
+        ocrBadge.className = 'bg-slate-800 text-slate-300 border border-slate-700 rounded-md px-2 py-0.5 text-xs';
+    }
+
+    const formEl = document.getElementById('returnForm');
+    if (formEl) formEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+async function checkNativeShareTarget() {
+    if (!window.AndroidShare || typeof window.AndroidShare.consumePendingShare !== 'function') return false;
+    try {
+        const raw = window.AndroidShare.consumePendingShare();
+        if (!raw) return false;
+        const payload = JSON.parse(raw);
+        const textParts = [payload.title, payload.text].map(v => String(v || '').trim()).filter(Boolean);
+        const combinedText = Array.from(new Set(textParts)).join('\n');
+        const imageBlob = payload.imageBase64 ? base64ToBlob(payload.imageBase64, payload.mimeType) : null;
+        await applySharedPayload({ text: combinedText, imageBlob, mimeType: payload.mimeType || '' });
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
+
+window.onNativeShareReceived = () => { checkNativeShareTarget(); };
+
 async function checkSharedTarget() {
-    if (!('caches' in window)) return;
+    if (await checkNativeShareTarget()) return;
+
     const params = new URLSearchParams(window.location.search);
-    if (params.get('shared') !== '1') return;
+    const hasSharedParam = params.get('shared') === '1';
+
+    let fallbackRaw = null;
+    try {
+        fallbackRaw = sessionStorage.getItem('retrack_pending_share');
+        if (fallbackRaw) sessionStorage.removeItem('retrack_pending_share');
+    } catch (e) {}
+
+    if (fallbackRaw) {
+        try {
+            const payload = JSON.parse(fallbackRaw);
+            const imageBlob = payload.imageBase64 ? base64ToBlob(payload.imageBase64, payload.mimeType) : null;
+            await applySharedPayload({ text: payload.text || '', imageBlob, mimeType: payload.mimeType || '' });
+        } catch (e) {}
+        if (hasSharedParam) {
+            params.delete('shared');
+            const cleanUrl = window.location.pathname + (params.toString() ? '?' + params.toString() : '');
+            window.history.replaceState({}, document.title, cleanUrl);
+        }
+        return;
+    }
+
+    if (!('caches' in window) || !hasSharedParam) return;
     try {
         const cache = await caches.open('retrack-share-v1');
         const imgRes = await cache.match('/shared-image');
         const txtRes = await cache.match('/shared-text');
+        let sharedText = '';
+        let imageBlob = null;
+        let mimeType = '';
         if (txtRes) {
-            const sharedText = (await txtRes.text()).trim();
+            sharedText = (await txtRes.text()).trim();
             await cache.delete('/shared-text');
-            if (sharedText) {
-                const guessedPlatform = detectPlatformFromText(sharedText);
-                if (guessedPlatform) setPlatform(guessedPlatform);
-                const guessedTracking = extractTrackingNumberFromText(sharedText);
-                if (guessedTracking) document.getElementById('qrData').value = guessedTracking;
-            }
         }
         if (imgRes) {
-            const blob = await imgRes.blob();
+            mimeType = imgRes.headers.get('Content-Type') || '';
+            imageBlob = await imgRes.blob();
             await cache.delete('/shared-image');
-            const ext = (blob.type || 'image/png').split('/')[1] || 'png';
-            const file = new File([blob], `shared-return.${ext}`, { type: blob.type || 'image/png' });
-            await handleImageFile(file);
         }
+        await applySharedPayload({ text: sharedText, imageBlob, mimeType });
     } catch (e) {}
     finally {
         params.delete('shared');

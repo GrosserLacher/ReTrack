@@ -153,6 +153,172 @@ jobs:
         run: |
           sed -i 's/<application/<uses-permission android:name="android.permission.CAMERA" \/>\n    <application/' android/app/src/main/AndroidManifest.xml
 
+      - name: Inject Android Share Target (ACTION_SEND) Support
+        run: |
+          node << 'SCRIPT'
+          const fs = require('fs');
+          const manifestPath = 'android/app/src/main/AndroidManifest.xml';
+          let manifest = fs.readFileSync(manifestPath, 'utf8');
+          const shareFilters = `
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>`;
+          if (!manifest.includes('android.intent.action.SEND')) {
+            manifest = manifest.replace('</intent-filter>', '</intent-filter>' + shareFilters);
+            fs.writeFileSync(manifestPath, manifest, 'utf8');
+          }
+          SCRIPT
+
+          cat << 'JAVA' > android/app/src/main/java/de/grosserlacher/retrack/MainActivity.java
+          package de.grosserlacher.retrack;
+
+          import android.content.ClipData;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.util.Base64;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.WebView;
+          import com.getcapacitor.BridgeActivity;
+          import java.io.ByteArrayOutputStream;
+          import java.io.InputStream;
+          import java.util.ArrayList;
+          import org.json.JSONObject;
+
+          public class MainActivity extends BridgeActivity {
+              private static final int MAX_SHARE_BYTES = 20 * 1024 * 1024;
+              private final Object shareLock = new Object();
+              private String pendingShareJson = null;
+
+              private class ShareJsInterface {
+                  @JavascriptInterface
+                  public String consumePendingShare() {
+                      synchronized (shareLock) {
+                          String data = pendingShareJson;
+                          pendingShareJson = null;
+                          return data != null ? data : "";
+                      }
+                  }
+              }
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  if (this.bridge != null && this.bridge.getWebView() != null) {
+                      this.bridge.getWebView().addJavascriptInterface(new ShareJsInterface(), "AndroidShare");
+                  }
+                  handleShareIntent(getIntent());
+              }
+
+              @Override
+              protected void onNewIntent(Intent intent) {
+                  super.onNewIntent(intent);
+                  setIntent(intent);
+                  handleShareIntent(intent);
+              }
+
+              @SuppressWarnings("deprecation")
+              private void handleShareIntent(Intent intent) {
+                  if (intent == null) return;
+                  String action = intent.getAction();
+                  if (!Intent.ACTION_SEND.equals(action) && !Intent.ACTION_SEND_MULTIPLE.equals(action)) {
+                      return;
+                  }
+
+                  try {
+                      String title = intent.getStringExtra(Intent.EXTRA_SUBJECT);
+                      String text = intent.getStringExtra(Intent.EXTRA_TEXT);
+                      Uri streamUri = null;
+
+                      if (Intent.ACTION_SEND.equals(action)) {
+                          streamUri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+                      } else if (Intent.ACTION_SEND_MULTIPLE.equals(action)) {
+                          ArrayList<Uri> uris = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+                          if (uris != null && !uris.isEmpty()) {
+                              streamUri = uris.get(0);
+                          }
+                      }
+
+                      if (streamUri == null && intent.getClipData() != null && intent.getClipData().getItemCount() > 0) {
+                          ClipData.Item item = intent.getClipData().getItemAt(0);
+                          if (item != null) {
+                              streamUri = item.getUri();
+                          }
+                      }
+
+                      String mimeType = "";
+                      String imageBase64 = "";
+
+                      if (streamUri != null) {
+                          String detectedMime = getContentResolver().getType(streamUri);
+                          if (detectedMime == null || detectedMime.isEmpty()) {
+                              detectedMime = intent.getType();
+                          }
+                          mimeType = (detectedMime != null && detectedMime.startsWith("image/"))
+                              ? detectedMime
+                              : "image/png";
+
+                          try (InputStream is = getContentResolver().openInputStream(streamUri)) {
+                              if (is != null) {
+                                  ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+                                  byte[] chunk = new byte[16384];
+                                  int read;
+                                  int total = 0;
+                                  while ((read = is.read(chunk)) != -1) {
+                                      total += read;
+                                      if (total > MAX_SHARE_BYTES) break;
+                                      buffer.write(chunk, 0, read);
+                                  }
+                                  if (total <= MAX_SHARE_BYTES && buffer.size() > 0) {
+                                      imageBase64 = Base64.encodeToString(buffer.toByteArray(), Base64.NO_WRAP);
+                                  }
+                              }
+                          }
+                      }
+
+                      if ((title == null || title.trim().isEmpty())
+                          && (text == null || text.trim().isEmpty())
+                          && imageBase64.isEmpty()) {
+                          return;
+                      }
+
+                      JSONObject payload = new JSONObject();
+                      payload.put("title", title != null ? title : "");
+                      payload.put("text", text != null ? text : "");
+                      payload.put("mimeType", mimeType);
+                      payload.put("imageBase64", imageBase64);
+
+                      synchronized (shareLock) {
+                          pendingShareJson = payload.toString();
+                      }
+
+                      if (this.bridge != null && this.bridge.getWebView() != null) {
+                          final WebView webView = this.bridge.getWebView();
+                          webView.post(() -> webView.evaluateJavascript(
+                              "if (window.onNativeShareReceived) { window.onNativeShareReceived(); }",
+                              null
+                          ));
+                      }
+                  } catch (Exception ignored) {
+                  }
+              }
+          }
+          JAVA
+          grep -q "android.intent.action.SEND" android/app/src/main/AndroidManifest.xml
+          test -f android/app/src/main/java/de/grosserlacher/retrack/MainActivity.java
+
       - name: Trust User Certificates for Self-Signed SSL
         run: |
           mkdir -p android/app/src/main/res/xml
